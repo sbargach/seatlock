@@ -6,6 +6,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-26
+
+### Added
+- List upcoming showtimes and see the seat map of a showtime (available, held or sold).
+- Hold up to 10 seats at once for 8 minutes. You get all the seats you asked for or none of them.
+- Confirm a hold (payment is faked for now) or release it. Confirming twice is safe.
+- If two people go for the same seat at the same moment, one gets it and the other gets a 409.
+- SQL Server with EF Core migrations, a `docker-compose.yml` for local runs and demo data in development.
+- Integration tests against a real SQL Server in Docker, including 50 concurrent holds on one seat.
+
 ## [0.1.0] - 2026-11-26
 
 ### Added

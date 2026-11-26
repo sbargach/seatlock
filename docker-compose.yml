@@ -1,0 +1,14 @@
+# Local SQL Server for development only. The password is a throwaway, also used in appsettings.Development.json.
+services:
+  sql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "Local-Dev-Only-1!"
+    ports:
+      - "14333:1433"
+    volumes:
+      - seatlock-sql:/var/opt/mssql
+
+volumes:
+  seatlock-sql:
