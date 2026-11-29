@@ -6,6 +6,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-29
+
+### Added
+- Dockerfile, so the API runs as a container. `docker compose up --build` now starts SQL Server and the API together, with demo data.
+- `/health/ready`, which also checks that SQL Server is reachable and returns 503 when it isn't.
+- CI builds the Docker image and produces an idempotent `migrate.sql`, because outside development the app doesn't migrate its own database.
+
+### Changed
+- `/health` is now `/health/live` and never touches the database.
+
 ## [0.2.0] - 2026-11-26
 
 ### Added

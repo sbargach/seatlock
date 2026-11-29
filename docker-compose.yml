@@ -1,4 +1,7 @@
-# Local SQL Server for development only. The password is a throwaway, also used in appsettings.Development.json.
+# Local only. The password is a throwaway, also used in appsettings.Development.json.
+#
+#   docker compose up -d sql      just the database, run the API yourself with dotnet run
+#   docker compose up --build     database and API in containers, API on http://localhost:5080
 services:
   sql:
     image: mcr.microsoft.com/mssql/server:2022-latest
@@ -9,6 +12,24 @@ services:
       - "14333:1433"
     volumes:
       - seatlock-sql:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -Q 'SELECT 1' -b -o /dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  api:
+    build: .
+    # Development so it migrates and adds the demo data on startup, same as dotnet run.
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__Seatlock: "Server=sql,1433;Database=seatlock;User Id=sa;Password=Local-Dev-Only-1!;TrustServerCertificate=True"
+    ports:
+      - "5080:8080"
+    depends_on:
+      sql:
+        condition: service_healthy
 
 volumes:
   seatlock-sql:

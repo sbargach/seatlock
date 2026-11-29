@@ -23,3 +23,19 @@ jobs:
 
       - name: Test
         run: dotnet test --no-build -c Release
+
+      # The SQL that brings any older database up to date. Outside development the app
+      # doesn't migrate itself, so this is what a deploy runs before the new version starts.
+      - name: Migration script
+        run: |
+          dotnet tool restore
+          dotnet ef migrations script --idempotent --no-build --configuration Release \
+            --project src/Seatlock.Api --output artifacts/migrate.sql
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: migrate-sql
+          path: artifacts/migrate.sql
+
+      - name: Docker image
+        run: docker build -t seatlock-api:ci .

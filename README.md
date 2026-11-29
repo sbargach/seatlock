@@ -6,10 +6,12 @@ Cinema seat booking API in .NET 10. The goal: when tickets for a premiere go on 
 
 Phase 1 is done: you can list showtimes, look at the seat map, hold seats for a few minutes, confirm (fake payment) or release them. Two people grabbing the same seat at the same moment is covered by tests with 50 concurrent requests against a real SQL Server.
 
+Phase 2 is halfway: the API runs as a container and has health checks a hosting platform can use, but it isn't on Azure yet.
+
 ## The plan
 
 1. ~~Seats, showtimes and bookings with EF Core and SQL Server. A seat can be held for a few minutes while you "pay" and only one person can get it. Tested with lots of concurrent requests.~~ Done in 0.2.0.
-2. Deploy to Azure.
+2. Deploy to Azure. Container and health checks done in 0.3.0, the actual deploy is next.
 3. Expiring holds through a message queue, so a seat frees up again when someone walks away.
 
 I'll update this list as things actually get built.
@@ -39,6 +41,8 @@ There's a short write-up of why I went with this and not locking in [docs/adr/00
 | POST | `/showtimes/{id}/holds` | Hold seats, body `{ "seats": ["F7", "F8"] }`, max 10 |
 | POST | `/holds/{holdId}/confirm` | "Pay" and turn the hold into sold seats |
 | DELETE | `/holds/{holdId}` | Give the seats back |
+| GET | `/health/live` | Is the process up |
+| GET | `/health/ready` | Can it reach SQL Server, 503 if not |
 
 Errors are ProblemDetails: 400 for a bad seat list, 404 for an unknown showtime or hold, 409 when a seat is taken, 410 when you try to confirm an expired hold.
 
@@ -65,16 +69,29 @@ curl http://localhost:5080/showtimes/1/seats
 
 ## Run it
 
-You need the .NET 10 SDK and Docker.
+Quickest way, only Docker needed:
 
 ```bash
-docker compose up -d
+docker compose up --build
+```
+
+Or with the .NET 10 SDK, running only the database in Docker:
+
+```bash
+docker compose up -d sql
 dotnet run --project src/Seatlock.Api
 ```
 
-SQL Server runs on port 14333 with a throwaway local password (see `docker-compose.yml`). In development the API applies the migrations on startup and adds some demo data: two auditoriums and a few showtimes tomorrow with made-up movies.
+Either way the API is on http://localhost:5080/showtimes and the OpenAPI document is at http://localhost:5080/openapi/v1.json. SQL Server runs on port 14333 with a throwaway local password (see `docker-compose.yml`). In development the API applies the migrations on startup and adds some demo data: two auditoriums and a few showtimes tomorrow with made-up movies.
 
-Then open http://localhost:5080/showtimes. The OpenAPI document is at http://localhost:5080/openapi/v1.json.
+## Running it somewhere real
+
+The `Dockerfile` builds an image without a shell or package manager that runs as a non-root user. Outside development two things are different:
+
+- **The app doesn't migrate its own database.** With several instances starting at once, they would all try to run the same migration, and a failed migration halfway through a rollout is hard to clean up. CI produces `migrate.sql` instead (idempotent, so it's safe to run against a database that's already up to date), and the deploy runs that before the new version starts.
+- **Two health checks.** `/health/live` only says the process answers, so the platform restarts it when it hangs. `/health/ready` also checks SQL Server, so an instance that can't reach the database stops getting traffic. The database check is deliberately not part of live: if SQL Server has a hiccup you don't want every instance restarted at once.
+
+The connection string comes from configuration, so on a server you set `ConnectionStrings__Seatlock` as an environment variable or secret.
 
 Migrations are made with the local `dotnet-ef` tool:
 
@@ -89,11 +106,12 @@ dotnet ef migrations add <Name> --project src/Seatlock.Api --output-dir Data/Mig
 dotnet test
 ```
 
-Docker has to be running: the tests start their own SQL Server container with Testcontainers (no need for `docker compose` here). All database tests share one container, and every test creates its own showtime so they don't get in each other's way. The health check test doesn't need a database.
+Docker has to be running: the tests start their own SQL Server container with Testcontainers (no need for `docker compose` here). All database tests share one container, and every test creates its own showtime so they don't get in each other's way. The health tests for a missing database point at a port where nothing listens.
 
 ## Known limitations
 
 - Expired holds are not cleaned up. They count as free, but the row still says "held" until someone else holds the seat. Cleaning up through a queue is phase 3.
 - Payment is fake. Confirm just marks the seats as sold.
 - No authentication yet, so anyone with a hold id can confirm or release it.
+- No retries on transient database errors yet. On a local SQL Server that's fine, on a cloud database short connection drops are normal, so this has to come before or with the Azure deploy.
 - If a hold expires and someone else takes one of its seats, confirming the old hold gives 404 rather than 410, because the seat no longer remembers the old hold.

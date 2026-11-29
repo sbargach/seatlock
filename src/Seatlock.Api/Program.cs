@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.EntityFrameworkCore;
 using Seatlock.Api.Booking;
 using Seatlock.Api.Data;
@@ -9,7 +10,8 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddProblemDetails();
 builder.Services.AddOpenApi();
-builder.Services.AddHealthChecks();
+builder.Services.AddHealthChecks()
+    .AddCheck<DatabaseHealthCheck>("database", tags: ["ready"], timeout: TimeSpan.FromSeconds(5));
 
 builder.Services.AddDbContext<SeatlockDbContext>((services, options) =>
     options.UseSqlServer(services.GetRequiredService<IConfiguration>().GetConnectionString("Seatlock")));
@@ -34,7 +36,11 @@ if (app.Environment.IsDevelopment())
     await app.Services.MigrateAndSeedAsync();
 }
 
-app.MapHealthChecks("/health");
+// Live: the process is up and answering. Restart it if this fails. No database check on purpose,
+// otherwise a database hiccup makes the platform restart every instance at once.
+app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false });
+// Ready: the process can do its job, so it may get traffic.
+app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = check => check.Tags.Contains("ready") });
 app.MapShowtimeEndpoints();
 app.MapHoldEndpoints();
 
