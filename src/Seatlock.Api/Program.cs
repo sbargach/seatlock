@@ -1,7 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
-using Microsoft.EntityFrameworkCore;
 using Seatlock.Api.Booking;
 using Seatlock.Api.Data;
 using Seatlock.Api.Endpoints;
@@ -13,8 +12,12 @@ builder.Services.AddOpenApi();
 builder.Services.AddHealthChecks()
     .AddCheck<DatabaseHealthCheck>("database", tags: ["ready"], timeout: TimeSpan.FromSeconds(5));
 
-builder.Services.AddDbContext<SeatlockDbContext>((services, options) =>
-    options.UseSqlServer(services.GetRequiredService<IConfiguration>().GetConnectionString("Seatlock")));
+builder.Services.AddOptions<SqlRetryOptions>()
+    .BindConfiguration(SqlRetryOptions.SectionName)
+    .Validate(o => o.MaxRetryAttempts is >= 1 and <= 10, "SqlRetry:MaxRetryAttempts must be between 1 and 10.")
+    .Validate(o => o.MaxDelay > TimeSpan.Zero, "SqlRetry:MaxDelay must be positive.")
+    .ValidateOnStart();
+builder.Services.AddSeatlockDatabase();
 
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddOptions<SeatlockOptions>()

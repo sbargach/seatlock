@@ -6,12 +6,12 @@ Cinema seat booking API in .NET 10. The goal: when tickets for a premiere go on 
 
 Phase 1 is done: you can list showtimes, look at the seat map, hold seats for a few minutes, confirm (fake payment) or release them. Two people grabbing the same seat at the same moment is covered by tests with 50 concurrent requests against a real SQL Server.
 
-Phase 2 is halfway: the API runs as a container and has health checks a hosting platform can use, but it isn't on Azure yet.
+Phase 2 is halfway: the API runs as a container, has health checks a hosting platform can use and retries when the database connection drops, but it isn't on Azure yet.
 
 ## The plan
 
 1. ~~Seats, showtimes and bookings with EF Core and SQL Server. A seat can be held for a few minutes while you "pay" and only one person can get it. Tested with lots of concurrent requests.~~ Done in 0.2.0.
-2. Deploy to Azure. Container and health checks done in 0.3.0, the actual deploy is next.
+2. Deploy to Azure. Container and health checks done in 0.3.0, retries on transient database errors in 0.4.0, the actual deploy is next.
 3. Expiring holds through a message queue, so a seat frees up again when someone walks away.
 
 I'll update this list as things actually get built.
@@ -91,6 +91,21 @@ The `Dockerfile` builds an image without a shell or package manager that runs as
 - **The app doesn't migrate its own database.** With several instances starting at once, they would all try to run the same migration, and a failed migration halfway through a rollout is hard to clean up. CI produces `migrate.sql` instead (idempotent, so it's safe to run against a database that's already up to date), and the deploy runs that before the new version starts.
 - **Two health checks.** `/health/live` only says the process answers, so the platform restarts it when it hangs. `/health/ready` also checks SQL Server, so an instance that can't reach the database stops getting traffic. The database check is deliberately not part of live: if SQL Server has a hiccup you don't want every instance restarted at once.
 
+A cloud database also drops a connection now and then, during a failover or maintenance. So database calls are retried with Polly. I plugged it in as EF Core's execution strategy (`PollyExecutionStrategy`), so it covers every query and every `SaveChanges` without wrapping each call by hand. It only catches a `SqlException` with an error number from a short list in `SqlRetryPipeline`: timeouts, deadlocks, dropped connections and the Azure SQL "busy" or "moving to another node" errors. A broken query or a seat someone else just took (a concurrency conflict) fails straight away. Every retry logs a warning with the error number, so you can see it happening.
+
+How hard it retries is in `appsettings.json`:
+
+```json
+"SqlRetry": {
+  "MaxRetryAttempts": 3,
+  "MaxDelay": "00:00:05"
+}
+```
+
+The wait starts at 1 second and doubles, with a bit of randomness so instances don't all retry at the same moment, until it hits `MaxDelay`. I kept it short because someone is waiting for the answer. On a server you can override it with `SqlRetry__MaxRetryAttempts` like any other setting. The readiness check skips the retries and gives up after 3 seconds, because the platform asks again a few seconds later anyway.
+
+Retries are safe here because every write is a single `SaveChanges` or a single `UPDATE`, so a retry redoes the whole thing. There's one case they don't cover, see the known limitations.
+
 The connection string comes from configuration, so on a server you set `ConnectionStrings__Seatlock` as an environment variable or secret.
 
 Migrations are made with the local `dotnet-ef` tool:
@@ -113,5 +128,5 @@ Docker has to be running: the tests start their own SQL Server container with Te
 - Expired holds are not cleaned up. They count as free, but the row still says "held" until someone else holds the seat. Cleaning up through a queue is phase 3.
 - Payment is fake. Confirm just marks the seats as sold.
 - No authentication yet, so anyone with a hold id can confirm or release it.
-- No retries on transient database errors yet. On a local SQL Server that's fine, on a cloud database short connection drops are normal, so this has to come before or with the Azure deploy.
+- If the connection drops right after SQL Server committed a hold, the retry sees its own change as someone else's and you get a 409, while the seats sit in a hold nobody has the id of until it expires. Confirm doesn't have this problem, because confirming twice already gives the same answer. There's a test for both (`RetryTests`).
 - If a hold expires and someone else takes one of its seats, confirming the old hold gives 404 rather than 410, because the seat no longer remembers the old hold.

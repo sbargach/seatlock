@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-29
+
+### Added
+- Database calls are retried with Polly when SQL Server returns a transient error, like a timeout, a deadlock or an Azure SQL failover. Other SQL errors fail straight away. Every retry is logged with the SQL error number.
+- `SqlRetry` section in `appsettings.json` with `MaxRetryAttempts` (default 3) and `MaxDelay` (default 5 seconds), checked on startup.
+
+### Changed
+- `/health/ready` checks the connection without those retries and with a 3 second timeout. Before, with SQL Server down, it took about 17 seconds to answer 503.
+
 ## [0.3.0] - 2026-11-29
 
 ### Added

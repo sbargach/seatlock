@@ -56,6 +56,8 @@ public sealed class SeatlockApiFixture : WebApplicationFactory<Program>, IAsyncL
         builder.ConfigureTestServices(services => services.AddSingleton<TimeProvider>(Clock));
     }
 
+    public string ConnectionString => _connectionString;
+
     public SeatlockDbContext CreateDbContext() =>
         new(new DbContextOptionsBuilder<SeatlockDbContext>().UseSqlServer(_connectionString).Options);
 
