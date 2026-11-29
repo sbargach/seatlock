@@ -1,4 +1,8 @@
-# Build with the full SDK, run on a chiseled runtime image (no shell, runs as a non-root user).
+# Two images from one Dockerfile:
+#   docker build -t seatlock-api .                              the API (last stage, the default)
+#   docker build --target migrator -t seatlock-migrator .       brings the database up to date, then exits
+#
+# Both build with the full SDK and run on a chiseled runtime image (no shell, runs as a non-root user).
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 
@@ -10,9 +14,22 @@ RUN dotnet restore src/Seatlock.Api/Seatlock.Api.csproj
 COPY src/ src/
 RUN dotnet publish src/Seatlock.Api/Seatlock.Api.csproj -c Release -o /app --no-restore
 
+# A migration bundle: one executable with all migrations in it. It reads the connection string the
+# same way the API does (ConnectionStrings__Seatlock), so a deploy only has to set one secret.
+FROM build AS bundle
+COPY .config/ .config/
+RUN dotnet tool restore \
+ && dotnet ef migrations bundle --project src/Seatlock.Api --configuration Release --output /bundle/efbundle
+
 # The "extra" variant, because plain chiseled has no ICU: .NET then runs in globalization invariant
 # mode, and SqlClient refuses to open a connection in that mode. It also brings time zone data.
-FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled-extra
+# The bundle contains the API assembly, so it needs the ASP.NET runtime as well.
+FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled-extra AS migrator
+WORKDIR /migrator
+COPY --from=bundle /bundle/efbundle .
+ENTRYPOINT ["./efbundle"]
+
+FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled-extra AS api
 WORKDIR /app
 COPY --from=build /app .
 EXPOSE 8080

@@ -1,7 +1,11 @@
 # Local only. The password is a throwaway, also used in appsettings.Development.json.
 #
 #   docker compose up -d sql      just the database, run the API yourself with dotnet run
-#   docker compose up --build     database and API in containers, API on http://localhost:5080
+#   docker compose up --build     database, migrations and API in containers, API on http://localhost:5080
+
+# The migrator and the API read the same setting, like they will on a server.
+x-connection-string: &connection-string "Server=sql,1433;Database=seatlock;User Id=sa;Password=Local-Dev-Only-1!;TrustServerCertificate=True"
+
 services:
   sql:
     image: mcr.microsoft.com/mssql/server:2022-latest
@@ -19,17 +23,30 @@ services:
       retries: 20
       start_period: 10s
 
-  api:
-    build: .
-    # Development so it migrates and adds the demo data on startup, same as dotnet run.
+  # Same image and same order as a real deploy: migrate, exit, and only then start the API.
+  migrate:
+    build:
+      context: .
+      target: migrator
     environment:
-      ASPNETCORE_ENVIRONMENT: Development
-      ConnectionStrings__Seatlock: "Server=sql,1433;Database=seatlock;User Id=sa;Password=Local-Dev-Only-1!;TrustServerCertificate=True"
-    ports:
-      - "5080:8080"
+      ConnectionStrings__Seatlock: *connection-string
     depends_on:
       sql:
         condition: service_healthy
+
+  api:
+    build:
+      context: .
+      target: api
+    # Development for the demo data. It would also migrate, but by now there's nothing left to do.
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__Seatlock: *connection-string
+    ports:
+      - "5080:8080"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
 
 volumes:
   seatlock-sql:

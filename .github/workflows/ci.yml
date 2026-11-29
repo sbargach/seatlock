@@ -24,8 +24,8 @@ jobs:
       - name: Test
         run: dotnet test --no-build -c Release
 
-      # The SQL that brings any older database up to date. Outside development the app
-      # doesn't migrate itself, so this is what a deploy runs before the new version starts.
+      # The same migrations as plain SQL, to read what the migrator image is going to do
+      # before it does it. Idempotent, so it can also be run by hand on any older database.
       - name: Migration script
         run: |
           dotnet tool restore
@@ -37,5 +37,10 @@ jobs:
           name: migrate-sql
           path: artifacts/migrate.sql
 
-      - name: Docker image
-        run: docker build -t seatlock-api:ci .
+      - name: API image
+        run: docker build --target api -t seatlock-api:ci .
+
+      # Outside development the app doesn't migrate itself. A deploy runs this image first and
+      # only rolls out the new API when it exits with 0.
+      - name: Migrator image
+        run: docker build --target migrator -t seatlock-migrator:ci .

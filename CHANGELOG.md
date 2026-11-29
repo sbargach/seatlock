@@ -6,6 +6,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-29
+
+### Added
+- A second image, the migrator (`docker build --target migrator`). It applies the EF Core migrations to the database in `ConnectionStrings__Seatlock` and exits, with exit code 1 if that fails. Running it twice is fine, the second time there's nothing to do.
+- CI builds the migrator image next to the API image.
+
+### Changed
+- `docker compose up` runs the migrator first and only starts the API after it finished successfully, the same order a deploy will use.
+- `/health/ready` also checks that the database has the newest migration this version knows about. Before, an instance on a database where the migrator never ran said it was ready and then answered every request with a 500.
+
 ## [0.4.0] - 2026-11-29
 
 ### Added

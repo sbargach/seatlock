@@ -6,12 +6,12 @@ Cinema seat booking API in .NET 10. The goal: when tickets for a premiere go on 
 
 Phase 1 is done: you can list showtimes, look at the seat map, hold seats for a few minutes, confirm (fake payment) or release them. Two people grabbing the same seat at the same moment is covered by tests with 50 concurrent requests against a real SQL Server.
 
-Phase 2 is halfway: the API runs as a container, has health checks a hosting platform can use and retries when the database connection drops, but it isn't on Azure yet.
+Phase 2 is halfway: the API runs as a container, has health checks a hosting platform can use, retries when the database connection drops and has a separate migrator image that runs before it, but it isn't on Azure yet.
 
 ## The plan
 
 1. ~~Seats, showtimes and bookings with EF Core and SQL Server. A seat can be held for a few minutes while you "pay" and only one person can get it. Tested with lots of concurrent requests.~~ Done in 0.2.0.
-2. Deploy to Azure. Container and health checks done in 0.3.0, retries on transient database errors in 0.4.0, the actual deploy is next.
+2. Deploy to Azure. Container and health checks done in 0.3.0, retries on transient database errors in 0.4.0, a migrator image in 0.5.0, the actual deploy is next.
 3. Expiring holds through a message queue, so a seat frees up again when someone walks away.
 
 I'll update this list as things actually get built.
@@ -42,7 +42,7 @@ There's a short write-up of why I went with this and not locking in [docs/adr/00
 | POST | `/holds/{holdId}/confirm` | "Pay" and turn the hold into sold seats |
 | DELETE | `/holds/{holdId}` | Give the seats back |
 | GET | `/health/live` | Is the process up |
-| GET | `/health/ready` | Can it reach SQL Server, 503 if not |
+| GET | `/health/ready` | Can it reach SQL Server and is the database migrated, 503 if not |
 
 Errors are ProblemDetails: 400 for a bad seat list, 404 for an unknown showtime or hold, 409 when a seat is taken, 410 when you try to confirm an expired hold.
 
@@ -82,14 +82,14 @@ docker compose up -d sql
 dotnet run --project src/Seatlock.Api
 ```
 
-Either way the API is on http://localhost:5080/showtimes and the OpenAPI document is at http://localhost:5080/openapi/v1.json. SQL Server runs on port 14333 with a throwaway local password (see `docker-compose.yml`). In development the API applies the migrations on startup and adds some demo data: two auditoriums and a few showtimes tomorrow with made-up movies.
+With `docker compose up --build` you'll see a `migrate` container start, create the tables and exit before the API starts. Either way the API is on http://localhost:5080/showtimes and the OpenAPI document is at http://localhost:5080/openapi/v1.json. SQL Server runs on port 14333 with a throwaway local password (see `docker-compose.yml`). In development the API applies the migrations on startup and adds some demo data: two auditoriums and a few showtimes tomorrow with made-up movies.
 
 ## Running it somewhere real
 
-The `Dockerfile` builds an image without a shell or package manager that runs as a non-root user. Outside development two things are different:
+The `Dockerfile` builds two images, both without a shell or package manager and running as a non-root user: the API (the default) and a migrator (`--target migrator`). Outside development two things are different:
 
-- **The app doesn't migrate its own database.** With several instances starting at once, they would all try to run the same migration, and a failed migration halfway through a rollout is hard to clean up. CI produces `migrate.sql` instead (idempotent, so it's safe to run against a database that's already up to date), and the deploy runs that before the new version starts.
-- **Two health checks.** `/health/live` only says the process answers, so the platform restarts it when it hangs. `/health/ready` also checks SQL Server, so an instance that can't reach the database stops getting traffic. The database check is deliberately not part of live: if SQL Server has a hiccup you don't want every instance restarted at once.
+- **The app doesn't migrate its own database.** With several instances starting at once, they would all try to run the same migration, and a failed migration halfway through a rollout is hard to clean up. That's the migrator's job. It's an EF Core migration bundle: one executable with all migrations in it, which brings the database up to date and exits. The deploy runs it first and only starts the new API version when it exits with 0. If it fails, the old version keeps running on the old schema.
+- **Two health checks.** `/health/live` only says the process answers, so the platform restarts it when it hangs. `/health/ready` also checks SQL Server, so an instance that can't reach the database stops getting traffic. It also looks in `__EFMigrationsHistory` for the newest migration this version knows about, so if the migrator didn't run, the new version never gets traffic instead of failing every request. A database that is ahead is fine: that's the old version still running right after the migrator ran for the next one. The database check is deliberately not part of live: if SQL Server has a hiccup you don't want every instance restarted at once.
 
 A cloud database also drops a connection now and then, during a failover or maintenance. So database calls are retried with Polly. I plugged it in as EF Core's execution strategy (`PollyExecutionStrategy`), so it covers every query and every `SaveChanges` without wrapping each call by hand. It only catches a `SqlException` with an error number from a short list in `SqlRetryPipeline`: timeouts, deadlocks, dropped connections and the Azure SQL "busy" or "moving to another node" errors. A broken query or a seat someone else just took (a concurrency conflict) fails straight away. Every retry logs a warning with the error number, so you can see it happening.
 
@@ -106,7 +106,16 @@ The wait starts at 1 second and doubles, with a bit of randomness so instances d
 
 Retries are safe here because every write is a single `SaveChanges` or a single `UPDATE`, so a retry redoes the whole thing. There's one case they don't cover, see the known limitations.
 
-The connection string comes from configuration, so on a server you set `ConnectionStrings__Seatlock` as an environment variable or secret.
+The connection string comes from configuration, so on a server you set `ConnectionStrings__Seatlock` as an environment variable or secret. The migrator reads the same setting, so there's one secret for both.
+
+About the migrator:
+
+- It runs the API's startup code up to the point where the app would start, to get the DbContext with the same settings. That's also why the image needs the ASP.NET runtime and not just the plain .NET one.
+- Running it on a database that's already up to date does nothing. If two run at the same time, EF Core takes a lock in the database, so the second one waits and then finds nothing left to do.
+- A wrong password takes about a minute to fail, because EF keeps trying for a while in case the database was only just created.
+- Every migration has to work with the version of the API that is still running, because the migrator runs before the new version is out. Renaming or dropping a column takes two releases: first stop using it, then remove it.
+
+CI also uploads `migrate.sql`, the same migrations as plain SQL, so you can read what the migrator will do before it does it.
 
 Migrations are made with the local `dotnet-ef` tool:
 
