@@ -24,6 +24,7 @@ builder.Services.AddOptions<SeatlockOptions>()
     .BindConfiguration(SeatlockOptions.SectionName)
     .Validate(o => o.HoldDuration > TimeSpan.Zero, "Seatlock:HoldDuration must be positive.")
     .ValidateOnStart();
+builder.Services.AddScoped<HoldService>();
 
 builder.Services.ConfigureHttpJsonOptions(options =>
     options.SerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase)));

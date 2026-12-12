@@ -30,6 +30,8 @@ A hold for several seats is one `SaveChanges`, so one transaction. If any of the
 
 Holds expire by time: a held seat with `HeldUntil` in the past just counts as available. Nothing cleans it up yet, the next hold simply overwrites it. Time comes from `TimeProvider`, so tests can fast-forward the clock.
 
+The code for this is in `Booking/HoldService.cs`. The endpoints in `Endpoints/HoldEndpoints.cs` only read the request, call the service and turn what it returns into a status code. The service returns a small result type per action (`Created`, `SeatsTaken`, `Expired` and so on) instead of throwing, because a taken seat is a normal outcome, not an error. There's no interface in front of it: there is one implementation and the tests run against a real database anyway.
+
 There's a short write-up of why I went with this and not locking in [docs/adr/0001-optimistic-concurrency-with-rowversion.md](docs/adr/0001-optimistic-concurrency-with-rowversion.md).
 
 ## Endpoints

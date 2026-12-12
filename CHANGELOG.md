@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-12
+
+### Changed
+- The hold logic moved out of the endpoints into `HoldService`. The endpoints now only deal with HTTP: they call the service and turn its result into a status code. The API behaves exactly the same, the existing tests didn't change.
+
 ## [0.5.0] - 2026-11-29
 
 ### Added
