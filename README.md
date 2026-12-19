@@ -6,12 +6,12 @@ Cinema seat booking API in .NET 10. The goal: when tickets for a premiere go on 
 
 Phase 1 is done: you can list showtimes, look at the seat map, hold seats for a few minutes, confirm (fake payment) or release them. Two people grabbing the same seat at the same moment is covered by tests with 50 concurrent requests against a real SQL Server.
 
-Phase 2 is halfway: the API runs as a container, has health checks a hosting platform can use, retries when the database connection drops and has a separate migrator image that runs before it, but it isn't on Azure yet.
+Phase 2 is halfway: the API runs as a container, has health checks a hosting platform can use, retries when the database connection drops and has a separate migrator image that runs before it. The Azure setup is written down in Bicep, but there's no pipeline that deploys it yet.
 
 ## The plan
 
 1. ~~Seats, showtimes and bookings with EF Core and SQL Server. A seat can be held for a few minutes while you "pay" and only one person can get it. Tested with lots of concurrent requests.~~ Done in 0.2.0.
-2. Deploy to Azure. Container and health checks done in 0.3.0, retries on transient database errors in 0.4.0, a migrator image in 0.5.0, the actual deploy is next.
+2. Deploy to Azure. Container and health checks done in 0.3.0, retries on transient database errors in 0.4.0, a migrator image in 0.5.0, the Azure setup in Bicep in 0.6.0. Pushing the images and deploying from CI is next.
 3. Expiring holds through a message queue, so a seat frees up again when someone walks away.
 
 I'll update this list as things actually get built.
@@ -125,6 +125,36 @@ Migrations are made with the local `dotnet-ef` tool:
 dotnet tool restore
 dotnet ef migrations add <Name> --project src/Seatlock.Api --output-dir Data/Migrations
 ```
+
+## Azure
+
+`infra/main.bicep` describes what runs on Azure:
+
+- The API as a Container App, scaling from 0 to 3 instances. The platform uses `/health/live` to restart it and `/health/ready` to decide if it gets traffic.
+- The migrator as a Container Apps job that you start by hand before rolling out a new API image, the same order as in `docker-compose.yml`.
+- A serverless Azure SQL database that pauses after an hour without use. With the free offer on, it pauses instead of billing when the monthly free amount is used up.
+
+There's no password in this setup. SQL Server only accepts Entra ID logins, and the API and the migrator each have their own managed identity. The connection string just says which identity to use and SqlClient gets the token itself, so the connection string isn't even a secret. Two identities instead of one, because the migrator needs to create tables and the API doesn't: if the API ever leaks a token, it can't drop the schema.
+
+The firewall allows "Azure services", which is broader than just this app. With Entra-only login that's still fine for a demo. A private endpoint would close it off completely, but needs a VNet and costs more.
+
+A first deploy, roughly:
+
+```bash
+az group create -n rg-seatlock -l westeurope
+az deployment group create -g rg-seatlock -f infra/main.bicep \
+  -p apiImage=<registry>/seatlock-api:0.6.0 migratorImage=<registry>/seatlock-migrator:0.6.0 \
+     sqlAdminLogin=<your Entra user> sqlAdminObjectId=$(az ad signed-in-user show --query id -o tsv) \
+     adminIpAddress=$(curl -s https://ifconfig.me)
+
+# once: create the database users for the two identities
+sqlcmd -S <sqlServer output> -d seatlock --authentication-method ActiveDirectoryDefault -i infra/grant-access.sql
+
+# then on every release: migrate first, API after
+az containerapp job start -g rg-seatlock -n caj-seatlock-migrate
+```
+
+Until the migrator has run, `/health/ready` says 503 and the API gets no traffic. That's the readiness check from 0.5.0 doing its job.
 
 ## Tests
 

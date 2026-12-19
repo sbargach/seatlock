@@ -6,6 +6,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-13
+
+### Added
+- `infra/main.bicep`, the Azure setup as code: a Container Apps environment with the API as a container app and the migrator as a manual job, and a serverless Azure SQL database. The API's liveness and readiness probes point at `/health/live` and `/health/ready`.
+- No database password anywhere. SQL Server only accepts Entra ID, and the API and the migrator each log in with their own managed identity. The migrator may change the schema, the API only reads and writes rows.
+- `infra/grant-access.sql` to create those two database users once after the first deploy, because Bicep can't reach inside the database.
+- CI lints the Bicep file.
+
+Nothing is deployed from CI yet, and the images aren't pushed to a registry yet. That's the next step.
+
 ## [0.5.1] - 2026-12-12
 
 ### Changed
