@@ -5,9 +5,15 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v4
 
@@ -40,10 +46,36 @@ jobs:
           name: migrate-sql
           path: artifacts/migrate.sql
 
+      # The source label links the packages on GHCR to this repository.
       - name: API image
-        run: docker build --target api -t seatlock-api:ci .
+        run: |
+          docker build --target api -t seatlock-api:ci \
+            --label org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }} .
 
       # Outside development the app doesn't migrate itself. A deploy runs this image first and
       # only rolls out the new API when it exits with 0.
       - name: Migrator image
-        run: docker build --target migrator -t seatlock-migrator:ci .
+        run: |
+          docker build --target migrator -t seatlock-migrator:ci \
+            --label org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }} .
+
+      - name: Log in to GHCR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # No "latest": a deploy should name exactly the image it rolls out.
+      - name: Push images
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          version=$(dotnet msbuild src/Seatlock.Api -getProperty:Version)
+          owner=${GITHUB_REPOSITORY_OWNER,,}
+          for image in seatlock-api seatlock-migrator; do
+            for tag in "$version" "sha-${GITHUB_SHA::7}"; do
+              docker tag "$image:ci" "ghcr.io/$owner/$image:$tag"
+              docker push "ghcr.io/$owner/$image:$tag"
+            done
+          done

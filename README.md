@@ -6,12 +6,12 @@ Cinema seat booking API in .NET 10. The goal: when tickets for a premiere go on 
 
 Phase 1 is done: you can list showtimes, look at the seat map, hold seats for a few minutes, confirm (fake payment) or release them. Two people grabbing the same seat at the same moment is covered by tests with 50 concurrent requests against a real SQL Server.
 
-Phase 2 is halfway: the API runs as a container, has health checks a hosting platform can use, retries when the database connection drops and has a separate migrator image that runs before it. The Azure setup is written down in Bicep, but there's no pipeline that deploys it yet.
+Phase 2 is halfway: the API runs as a container, has health checks a hosting platform can use, retries when the database connection drops and has a separate migrator image that runs before it. The Azure setup is written down in Bicep and CI pushes both images to GitHub's container registry, but there's no pipeline that deploys them yet.
 
 ## The plan
 
 1. ~~Seats, showtimes and bookings with EF Core and SQL Server. A seat can be held for a few minutes while you "pay" and only one person can get it. Tested with lots of concurrent requests.~~ Done in 0.2.0.
-2. Deploy to Azure. Container and health checks done in 0.3.0, retries on transient database errors in 0.4.0, a migrator image in 0.5.0, the Azure setup in Bicep in 0.6.0. Pushing the images and deploying from CI is next.
+2. Deploy to Azure. Container and health checks done in 0.3.0, retries on transient database errors in 0.4.0, a migrator image in 0.5.0, the Azure setup in Bicep in 0.6.0, images on GHCR in 0.7.0. Deploying from CI is next.
 3. Expiring holds through a message queue, so a seat frees up again when someone walks away.
 
 I'll update this list as things actually get built.
@@ -138,12 +138,14 @@ There's no password in this setup. SQL Server only accepts Entra ID logins, and 
 
 The firewall allows "Azure services", which is broader than just this app. With Entra-only login that's still fine for a demo. A private endpoint would close it off completely, but needs a VNet and costs more.
 
+Every push to `main` puts both images on GHCR, tagged with the version from `Directory.Build.props` and with the commit (`sha-<7 chars>`). There's no `latest`, a deploy should say exactly which image it rolls out. Container Apps pulls them without credentials, so the two packages have to be public (once, under the package settings on GitHub). The version tag gets overwritten if `main` changes without a version bump, the `sha-` tag never does.
+
 A first deploy, roughly:
 
 ```bash
 az group create -n rg-seatlock -l westeurope
 az deployment group create -g rg-seatlock -f infra/main.bicep \
-  -p apiImage=<registry>/seatlock-api:0.6.0 migratorImage=<registry>/seatlock-migrator:0.6.0 \
+  -p apiImage=ghcr.io/sbargach/seatlock-api:0.7.0 migratorImage=ghcr.io/sbargach/seatlock-migrator:0.7.0 \
      sqlAdminLogin=<your Entra user> sqlAdminObjectId=$(az ad signed-in-user show --query id -o tsv) \
      adminIpAddress=$(curl -s https://ifconfig.me)
 

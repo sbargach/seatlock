@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-19
+
+### Added
+- CI pushes the API and migrator images to GHCR on every push to `main`, tagged with the version and the commit (`sha-1a2b3c4`). Pull requests still only build them.
+- The images carry the repository as their source label, so the packages show up on the repo page.
+
+There's deliberately no `latest` tag. The packages have to be made public once by hand, because Container Apps pulls them without credentials.
+
 ## [0.6.0] - 2026-12-13
 
 ### Added
