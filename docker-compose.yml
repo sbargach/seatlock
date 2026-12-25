@@ -1,9 +1,8 @@
 # Local only. The password is a throwaway, also used in appsettings.Development.json.
 #
-#   docker compose up -d sql      just the database, run the API yourself with dotnet run
-#   docker compose up --build     database, migrations and API in containers, API on http://localhost:5080
+#   docker compose up -d sql servicebus   just the dependencies, run the API yourself with dotnet run
+#   docker compose up --build             everything in containers, API on http://localhost:5080
 
-# The migrator and the API read the same setting, like they will on a server.
 x-connection-string: &connection-string "Server=sql,1433;Database=seatlock;User Id=sa;Password=Local-Dev-Only-1!;TrustServerCertificate=True"
 
 services:
@@ -23,7 +22,23 @@ services:
       retries: 20
       start_period: 10s
 
-  # Same image and same order as a real deploy: migrate, exit, and only then start the API.
+  # Keeps its queues in the same SQL Server. No healthcheck, the image has no shell to run one with.
+  servicebus:
+    image: mcr.microsoft.com/azure-messaging/servicebus-emulator:latest
+    environment:
+      ACCEPT_EULA: "Y"
+      SQL_SERVER: sql
+      MSSQL_SA_PASSWORD: "Local-Dev-Only-1!"
+      SQL_WAIT_INTERVAL: "0"
+    volumes:
+      - ./infra/local/servicebus.json:/ServiceBus_Emulator/ConfigFiles/Config.json:ro
+    ports:
+      - "5672:5672"
+    depends_on:
+      sql:
+        condition: service_healthy
+
+  # Same order as a real deploy: migrate, exit, and only then start the API.
   migrate:
     build:
       context: .
@@ -38,15 +53,17 @@ services:
     build:
       context: .
       target: api
-    # Development for the demo data. It would also migrate, but by now there's nothing left to do.
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       ConnectionStrings__Seatlock: *connection-string
+      ServiceBus__ConnectionString: "Endpoint=sb://servicebus;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true"
     ports:
       - "5080:8080"
     depends_on:
       migrate:
         condition: service_completed_successfully
+      servicebus:
+        condition: service_started
 
 volumes:
   seatlock-sql:

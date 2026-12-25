@@ -26,6 +26,7 @@ public static class ShowtimeEndpoints
         SeatlockDbContext db, TimeProvider clock, CancellationToken ct)
     {
         var now = clock.GetUtcNow();
+        var available = ShowtimeSeat.AvailableAt(now);
 
         var showtimes = await db.Showtimes
             .Where(s => s.StartsAt > now)
@@ -35,8 +36,7 @@ public static class ShowtimeEndpoints
                 s.MovieTitle,
                 s.Auditorium.Name,
                 s.StartsAt,
-                s.Seats.Count(seat => seat.Status == SeatStatus.Available
-                    || (seat.Status == SeatStatus.Held && seat.HeldUntil <= now))))
+                s.Seats.AsQueryable().Count(available)))
             .ToListAsync(ct);
 
         return TypedResults.Ok(showtimes);
@@ -56,15 +56,15 @@ public static class ShowtimeEndpoints
         }
 
         var seats = await db.ShowtimeSeats
+            .AsNoTracking()
+            .Include(s => s.Seat)
             .Where(s => s.ShowtimeId == showtimeId)
             .OrderBy(s => s.Seat.Row).ThenBy(s => s.Seat.Number)
-            .Select(s => new { s.Seat.Row, s.Seat.Number, s.Status, s.HeldUntil })
             .ToListAsync(ct);
 
         var now = clock.GetUtcNow();
         var seatMap = seats
-            .Select(s => new SeatResponse(
-                $"{s.Row}{s.Number}", s.Row, s.Number, ShowtimeSeat.EffectiveStatus(s.Status, s.HeldUntil, now)))
+            .Select(s => new SeatResponse(s.Seat.Label, s.Seat.Row, s.Seat.Number, s.StatusAt(now)))
             .ToList();
 
         return TypedResults.Ok(new SeatMapResponse(showtimeId, showtime.MovieTitle, showtime.StartsAt, seatMap));

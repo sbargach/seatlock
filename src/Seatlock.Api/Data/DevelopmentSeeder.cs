@@ -4,7 +4,6 @@ namespace Seatlock.Api.Data;
 
 public static class DevelopmentSeeder
 {
-    /// <summary>Applies migrations and adds some made-up demo data when the database is empty.</summary>
     public static async Task MigrateAndSeedAsync(this IServiceProvider services)
     {
         using var scope = services.CreateScope();

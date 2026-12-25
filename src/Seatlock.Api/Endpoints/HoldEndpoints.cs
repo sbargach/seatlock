@@ -10,7 +10,6 @@ public record HoldResponse(Guid HoldId, IReadOnlyList<string> Seats, DateTimeOff
 
 public record ConfirmedHoldResponse(Guid HoldId, IReadOnlyList<string> Seats);
 
-/// <summary>The HTTP side of holds: routes, request and response shapes, status codes. The rules are in <see cref="HoldService"/>.</summary>
 public static class HoldEndpoints
 {
     public static IEndpointRouteBuilder MapHoldEndpoints(this IEndpointRouteBuilder app)

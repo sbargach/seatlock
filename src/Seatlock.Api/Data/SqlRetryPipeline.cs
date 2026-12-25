@@ -6,17 +6,10 @@ using Polly.Retry;
 
 namespace Seatlock.Api.Data;
 
-/// <summary>
-/// The Polly retry for database calls. Only retries SQL errors that mean "try again later",
-/// never errors that will fail the same way the next time (a typo in SQL, a broken constraint).
-/// </summary>
 public sealed partial class SqlRetryPipeline
 {
-    // First wait. After that it doubles (with some randomness) up to SqlRetryOptions.MaxDelay.
     private static readonly TimeSpan BaseDelay = TimeSpan.FromSeconds(1);
 
-    // SQL Server and Azure SQL error numbers for a dropped connection, a failover, throttling,
-    // a deadlock or a timeout.
     private static readonly HashSet<int> TransientErrorNumbers =
     [
         -2,     // timeout
@@ -38,7 +31,6 @@ public sealed partial class SqlRetryPipeline
         Pipeline = new ResiliencePipelineBuilder()
             .AddRetry(new RetryStrategyOptions
             {
-                // SaveChanges wraps the SqlException in a DbUpdateException, queries throw it as is.
                 ShouldHandle = new PredicateBuilder()
                     .Handle<SqlException>(IsTransient)
                     .Handle<DbUpdateException>(IsTransient),

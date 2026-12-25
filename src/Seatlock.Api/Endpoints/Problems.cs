@@ -2,7 +2,6 @@ using Microsoft.AspNetCore.Http.HttpResults;
 
 namespace Seatlock.Api.Endpoints;
 
-/// <summary>The error responses the endpoints share, so the wording stays the same everywhere.</summary>
 internal static class Problems
 {
     public static ProblemHttpResult ShowtimeNotFound(int showtimeId) => TypedResults.Problem(

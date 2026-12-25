@@ -33,7 +33,7 @@ public class SeatlockDbContext(DbContextOptions<SeatlockDbContext> options) : Db
         {
             showtimeSeat.HasOne<Showtime>().WithMany(s => s.Seats).HasForeignKey(s => s.ShowtimeId);
 
-            // Both Showtime and Seat hang off Auditorium; two cascade paths aren't allowed in SQL Server.
+            // SQL Server doesn't allow two cascade paths from Auditorium.
             showtimeSeat.HasOne(s => s.Seat).WithMany().HasForeignKey(s => s.SeatId).OnDelete(DeleteBehavior.Restrict);
 
             showtimeSeat.Property(s => s.Status).HasConversion<string>().HasMaxLength(10);

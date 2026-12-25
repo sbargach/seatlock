@@ -4,11 +4,8 @@ using Seatlock.Api.Data;
 
 namespace Seatlock.Api.Booking;
 
-/// <summary>
-/// Holding, confirming and releasing seats. Knows the booking rules and the database,
-/// not HTTP: status codes and the wording of errors are up to the endpoint.
-/// </summary>
-public class HoldService(SeatlockDbContext db, TimeProvider clock, IOptions<SeatlockOptions> options)
+public class HoldService(
+    SeatlockDbContext db, TimeProvider clock, IOptions<SeatlockOptions> options, HoldExpiryQueue expiryQueue)
 {
     public const int MaxSeatsPerHold = 10;
 
@@ -32,29 +29,30 @@ public class HoldService(SeatlockDbContext db, TimeProvider clock, IOptions<Seat
         }
 
         var now = clock.GetUtcNow();
-        var taken = seats.Where(s => !s.IsAvailableAt(now)).Select(s => s.Seat.Label).ToList();
+        var taken = seats.Where(s => s.StatusAt(now) != SeatStatus.Available).Select(s => s.Seat.Label).ToList();
         if (taken.Count > 0)
         {
             return new CreateHoldResult.SeatsTaken(taken);
         }
 
         var holdId = Guid.NewGuid();
-        var expiresAt = now + options.Value.HoldDuration;
+        var duration = options.Value.HoldDuration;
         foreach (var seat in seats)
         {
-            seat.Hold(holdId, expiresAt);
+            seat.Hold(holdId, now, duration);
         }
 
         try
         {
-            // One SaveChanges, one transaction. Every UPDATE checks the rowversion we read above,
-            // so if anyone changed one of these seats in the meantime, nothing is saved.
             await db.SaveChangesAsync(ct);
         }
         catch (DbUpdateConcurrencyException)
         {
             return new CreateHoldResult.LostRace();
         }
+
+        var expiresAt = now + duration;
+        await expiryQueue.ScheduleAsync(holdId, expiresAt);
 
         return new CreateHoldResult.Created(holdId, Labels(seats), expiresAt);
     }
@@ -72,7 +70,6 @@ public class HoldService(SeatlockDbContext db, TimeProvider clock, IOptions<Seat
             return new ConfirmHoldResult.NotFound();
         }
 
-        // Confirming twice (e.g. a retry after a timeout) is fine and gives the same answer.
         if (seats.All(s => s.Status == SeatStatus.Sold))
         {
             return new ConfirmHoldResult.Confirmed(Labels(seats));
@@ -86,7 +83,7 @@ public class HoldService(SeatlockDbContext db, TimeProvider clock, IOptions<Seat
 
         foreach (var seat in seats)
         {
-            seat.Sell();
+            seat.Sell(now);
         }
 
         try
@@ -101,9 +98,7 @@ public class HoldService(SeatlockDbContext db, TimeProvider clock, IOptions<Seat
         return new ConfirmHoldResult.Confirmed(Labels(seats));
     }
 
-    /// <summary>Gives the held seats back. Sold seats are left alone, an unknown hold is not an error.</summary>
     public Task ReleaseAsync(Guid holdId, CancellationToken ct) =>
-        // A single UPDATE statement, so there is nothing to race against.
         db.ShowtimeSeats
             .Where(s => s.HoldId == holdId && s.Status == SeatStatus.Held)
             .ExecuteUpdateAsync(update => update
@@ -111,9 +106,21 @@ public class HoldService(SeatlockDbContext db, TimeProvider clock, IOptions<Seat
                 .SetProperty(s => s.HoldId, (Guid?)null)
                 .SetProperty(s => s.HeldUntil, (DateTimeOffset?)null), ct);
 
+    public Task<int> ExpireAsync(Guid holdId, CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+
+        // HoldId stays, so confirming too late still gets "expired" and not "not found".
+        return db.ShowtimeSeats
+            .Where(s => s.HoldId == holdId && s.Status == SeatStatus.Held && s.HeldUntil <= now)
+            .ExecuteUpdateAsync(update => update
+                .SetProperty(s => s.Status, SeatStatus.Available)
+                .SetProperty(s => s.HeldUntil, (DateTimeOffset?)null), ct);
+    }
+
     private async Task<List<ShowtimeSeat>> FindSeatsAsync(int showtimeId, List<SeatLabel> labels, CancellationToken ct)
     {
-        // Narrow it down in SQL by row and number, then match the exact labels here.
+        // Rows x numbers matches too much (F7 and G8 also finds F8), the exact match happens below.
         var rows = labels.Select(l => l.Row).Distinct().ToList();
         var numbers = labels.Select(l => l.Number).Distinct().ToList();
         var candidates = await db.ShowtimeSeats

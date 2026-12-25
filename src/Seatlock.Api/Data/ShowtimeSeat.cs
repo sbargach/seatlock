@@ -1,3 +1,5 @@
+using System.Linq.Expressions;
+
 namespace Seatlock.Api.Data;
 
 public enum SeatStatus
@@ -7,40 +9,43 @@ public enum SeatStatus
     Sold,
 }
 
-/// <summary>
-/// The state of one seat for one showtime. This row is what concurrent requests fight over:
-/// every update checks <see cref="Version"/>, so only one of them can win.
-/// </summary>
 public class ShowtimeSeat
 {
-    public int Id { get; set; }
-    public int ShowtimeId { get; set; }
-    public int SeatId { get; set; }
-    public Seat Seat { get; set; } = null!;
-    public SeatStatus Status { get; set; } = SeatStatus.Available;
-    public Guid? HoldId { get; set; }
-    public DateTimeOffset? HeldUntil { get; set; }
+    public int Id { get; private set; }
+    public int ShowtimeId { get; private set; }
+    public int SeatId { get; private set; }
+    public required Seat Seat { get; init; }
+    public SeatStatus Status { get; private set; } = SeatStatus.Available;
+    public Guid? HoldId { get; private set; }
+    public DateTimeOffset? HeldUntil { get; private set; }
+    public byte[] Version { get; private set; } = null!;
 
-    /// <summary>SQL Server rowversion, changes on every update of the row.</summary>
-    public byte[] Version { get; set; } = null!;
+    // Same rule as StatusAt, in a form EF can translate to SQL.
+    public static Expression<Func<ShowtimeSeat, bool>> AvailableAt(DateTimeOffset now) =>
+        s => s.Status == SeatStatus.Available || (s.Status == SeatStatus.Held && s.HeldUntil <= now);
 
-    /// <summary>A hold that has run out counts as available, even if nobody cleaned it up yet.</summary>
-    public static SeatStatus EffectiveStatus(SeatStatus status, DateTimeOffset? heldUntil, DateTimeOffset now) =>
-        status == SeatStatus.Held && heldUntil <= now ? SeatStatus.Available : status;
+    public SeatStatus StatusAt(DateTimeOffset now) =>
+        Status == SeatStatus.Held && HeldUntil <= now ? SeatStatus.Available : Status;
 
-    public SeatStatus StatusAt(DateTimeOffset now) => EffectiveStatus(Status, HeldUntil, now);
-
-    public bool IsAvailableAt(DateTimeOffset now) => StatusAt(now) == SeatStatus.Available;
-
-    public void Hold(Guid holdId, DateTimeOffset until)
+    public void Hold(Guid holdId, DateTimeOffset now, TimeSpan duration)
     {
+        if (StatusAt(now) != SeatStatus.Available)
+        {
+            throw new InvalidOperationException($"Seat {Seat.Label} is {Status} and can't be held.");
+        }
+
         Status = SeatStatus.Held;
         HoldId = holdId;
-        HeldUntil = until;
+        HeldUntil = now + duration;
     }
 
-    public void Sell()
+    public void Sell(DateTimeOffset now)
     {
+        if (StatusAt(now) != SeatStatus.Held)
+        {
+            throw new InvalidOperationException($"Seat {Seat.Label} isn't held and can't be sold.");
+        }
+
         // HoldId stays, so confirming the same hold again can be answered with 200.
         Status = SeatStatus.Sold;
         HeldUntil = null;

@@ -4,9 +4,13 @@ namespace Seatlock.Api.Data;
 
 public static class DatabaseSetup
 {
-    /// <summary>The DbContext, with every database call going through the Polly retry.</summary>
     public static IServiceCollection AddSeatlockDatabase(this IServiceCollection services)
     {
+        services.AddOptions<SqlRetryOptions>()
+            .BindConfiguration(SqlRetryOptions.SectionName)
+            .Validate(o => o.MaxRetryAttempts is >= 1 and <= 10, "SqlRetry:MaxRetryAttempts must be between 1 and 10.")
+            .Validate(o => o.MaxDelay > TimeSpan.Zero, "SqlRetry:MaxDelay must be positive.")
+            .ValidateOnStart();
         services.AddSingleton<SqlRetryPipeline>();
 
         services.AddDbContext<SeatlockDbContext>((provider, options) =>

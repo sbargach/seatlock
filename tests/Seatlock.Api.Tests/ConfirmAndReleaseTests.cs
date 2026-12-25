@@ -1,4 +1,5 @@
 using System.Net;
+using Microsoft.Extensions.Time.Testing;
 using Seatlock.Api.Data;
 using Seatlock.Api.Endpoints;
 using Seatlock.Api.Tests.Infrastructure;
@@ -31,13 +32,15 @@ public class ConfirmAndReleaseTests(SeatlockApiFixture api)
     [Fact]
     public async Task Sold_seats_cannot_be_held_even_much_later()
     {
+        var clock = new FakeTimeProvider(api.Now);
+        var client = api.CreateClient(clock);
         var showtimeId = await api.CreateShowtimeAsync();
-        var hold = await ReadAsync<HoldResponse>(await HoldAsync(_client, showtimeId, "G1"));
-        await _client.PostAsync($"/holds/{hold.HoldId}/confirm", null);
+        var hold = await ReadAsync<HoldResponse>(await HoldAsync(client, showtimeId, "G1"));
+        await client.PostAsync($"/holds/{hold.HoldId}/confirm", null);
 
-        api.Clock.Advance(TimeSpan.FromHours(1));
+        clock.Advance(TimeSpan.FromHours(1));
 
-        Assert.Equal(HttpStatusCode.Conflict, (await HoldAsync(_client, showtimeId, "G1")).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await HoldAsync(client, showtimeId, "G1")).StatusCode);
     }
 
     [Fact]

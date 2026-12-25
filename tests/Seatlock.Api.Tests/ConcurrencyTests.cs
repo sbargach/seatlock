@@ -51,7 +51,6 @@ public class ConcurrencyTests(SeatlockApiFixture api)
         Assert.Single(winners, w => w.Seats.Contains("F8"));
         Assert.Single(winners, w => w.Seats.Contains("F10"));
 
-        // The database agrees: every held seat belongs to a winner, and each winner got all of its seats.
         var held = (await api.GetSeatRowsAsync(showtimeId)).Where(s => s.Status == SeatStatus.Held).ToList();
         Assert.Equal(winners.Sum(w => w.Seats.Count), held.Count);
         foreach (var winner in winners)

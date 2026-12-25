@@ -115,10 +115,49 @@ resource database 'Microsoft.Sql/servers/databases@2023-08-01-preview' = {
   }
 }
 
+resource serviceBus 'Microsoft.ServiceBus/namespaces@2024-01-01' = {
+  name: 'sb-${name}-${uniqueString(resourceGroup().id)}'
+  location: location
+  sku: {
+    name: 'Basic'
+    tier: 'Basic'
+  }
+  properties: {
+    disableLocalAuth: true
+    minimumTlsVersion: '1.2'
+  }
+}
+
+// The name is also in HoldExpiryQueue.cs.
+resource holdExpiryQueue 'Microsoft.ServiceBus/namespaces/queues@2024-01-01' = {
+  parent: serviceBus
+  name: 'hold-expiry'
+  properties: {
+    lockDuration: 'PT1M'
+    maxDeliveryCount: 10
+  }
+}
+
+// Owner instead of Sender + Receiver: the scale rule reads the queue length, which needs manage rights.
+var serviceBusDataOwner = subscriptionResourceId(
+  'Microsoft.Authorization/roleDefinitions',
+  '090c5cfd-751d-490a-894a-3ce6f1109419'
+)
+
+resource apiOwnsQueue 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: holdExpiryQueue
+  name: guid(holdExpiryQueue.id, apiIdentity.id, serviceBusDataOwner)
+  properties: {
+    roleDefinitionId: serviceBusDataOwner
+    principalId: apiIdentity.properties.principalId
+    principalType: 'ServicePrincipal'
+  }
+}
+
 func connectionString(server string, identityClientId string) string =>
   'Server=tcp:${server},1433;Database=seatlock;Authentication=Active Directory Managed Identity;User Id=${identityClientId};Encrypt=True'
 
-resource api 'Microsoft.App/containerApps@2024-03-01' = {
+resource api 'Microsoft.App/containerApps@2025-01-01' = {
   name: 'ca-${name}-api'
   location: location
   identity: {
@@ -150,6 +189,18 @@ resource api 'Microsoft.App/containerApps@2024-03-01' = {
               name: 'ConnectionStrings__Seatlock'
               value: connectionString(sqlServer.properties.fullyQualifiedDomainName, apiIdentity.properties.clientId)
             }
+            {
+              name: 'ServiceBus__fullyQualifiedNamespace'
+              value: '${serviceBus.name}.servicebus.windows.net'
+            }
+            {
+              name: 'ServiceBus__credential'
+              value: 'managedidentity'
+            }
+            {
+              name: 'ServiceBus__clientId'
+              value: apiIdentity.properties.clientId
+            }
           ]
           probes: [
             {
@@ -170,6 +221,28 @@ resource api 'Microsoft.App/containerApps@2024-03-01' = {
       scale: {
         minReplicas: 0
         maxReplicas: 3
+        rules: [
+          // Adding any rule drops the default HTTP one.
+          {
+            name: 'http'
+            http: {
+              metadata: { concurrentRequests: '10' }
+            }
+          }
+          // Wakes the API from zero when a hold has expired.
+          {
+            name: 'hold-expiry'
+            custom: {
+              type: 'azure-servicebus'
+              identity: apiIdentity.id
+              metadata: {
+                namespace: serviceBus.name
+                queueName: holdExpiryQueue.name
+                messageCount: '50'
+              }
+            }
+          }
+        ]
       }
     }
   }
@@ -216,6 +289,7 @@ resource migrator 'Microsoft.App/jobs@2024-03-01' = {
 }
 
 output apiUrl string = 'https://${api.properties.configuration.ingress.fqdn}'
+output serviceBus string = serviceBus.name
 output sqlServer string = sqlServer.properties.fullyQualifiedDomainName
 output database string = database.name
 output apiIdentityName string = apiIdentity.name

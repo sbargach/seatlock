@@ -2,7 +2,6 @@ using System.Text.RegularExpressions;
 
 namespace Seatlock.Api.Booking;
 
-/// <summary>A seat as a client names it, e.g. "F7" is row F, seat 7.</summary>
 public readonly partial record struct SeatLabel(string Row, int Number)
 {
     public override string ToString() => $"{Row}{Number}";
@@ -14,7 +13,6 @@ public readonly partial record struct SeatLabel(string Row, int Number)
         return match.Success;
     }
 
-    /// <summary>Parses the seat list of a hold request: not empty, not too long, valid labels, no duplicates.</summary>
     public static bool TryParseAll(IReadOnlyList<string>? texts, int max, out List<SeatLabel> labels, out string error)
     {
         labels = [];

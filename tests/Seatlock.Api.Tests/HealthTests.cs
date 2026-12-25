@@ -6,14 +6,14 @@ using Seatlock.Api.Tests.Infrastructure;
 
 namespace Seatlock.Api.Tests;
 
-// Runs without a database: outside Development the app doesn't touch SQL Server on startup.
-// The connection string points at a port where nothing listens.
+// Nothing listens on these ports.
 public class HealthWithoutDatabaseTests(WebApplicationFactory<Program> factory)
     : IClassFixture<WebApplicationFactory<Program>>
 {
     private readonly HttpClient _client = factory.WithWebHostBuilder(b => b
         .UseEnvironment("Testing")
-        .UseSetting("ConnectionStrings:Seatlock", "Server=127.0.0.1,1;Database=nope;Connect Timeout=2;TrustServerCertificate=True"))
+        .UseSetting("ConnectionStrings:Seatlock", "Server=127.0.0.1,1;Database=nope;Connect Timeout=2;TrustServerCertificate=True")
+        .UseSetting("ServiceBus:ConnectionString", "Endpoint=sb://127.0.0.1:1;SharedAccessKeyName=x;SharedAccessKey=x;UseDevelopmentEmulator=true"))
         .CreateClient();
 
     [Fact]
@@ -47,8 +47,6 @@ public class HealthWithDatabaseTests(SeatlockApiFixture api)
         Assert.Equal("Healthy", await response.Content.ReadAsStringAsync());
     }
 
-    // A deploy where the migrator didn't run: SQL Server answers, but the tables aren't there,
-    // so every real request would fail. This instance shouldn't get traffic.
     [Fact]
     public async Task Ready_is_unhealthy_when_the_database_was_never_migrated()
     {

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Time.Testing;
 using Seatlock.Api.Data;
 using Seatlock.Api.Endpoints;
 using Seatlock.Api.Tests.Infrastructure;
@@ -23,7 +24,7 @@ public class HoldTests(SeatlockApiFixture api)
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         var hold = await ReadAsync<HoldResponse>(response);
         Assert.Equal(["F7", "F8"], hold.Seats);
-        Assert.Equal(api.Clock.GetUtcNow().AddMinutes(8), hold.ExpiresAt);
+        Assert.Equal(api.Now.AddMinutes(8), hold.ExpiresAt);
 
         var seatMap = await ReadAsync<SeatMapResponse>(await _client.GetAsync($"/showtimes/{showtimeId}/seats"));
         var held = seatMap.Seats.Where(s => s.Status == SeatStatus.Held).Select(s => s.Seat);
@@ -50,20 +51,24 @@ public class HoldTests(SeatlockApiFixture api)
     [Fact]
     public async Task Expired_hold_frees_the_seat_and_can_no_longer_be_confirmed()
     {
+        var clock = new FakeTimeProvider(api.Now);
+        var client = api.CreateClient(clock);
         var showtimeId = await api.CreateShowtimeAsync();
-        var first = await ReadAsync<HoldResponse>(await HoldAsync(_client, showtimeId, "F7"));
+        var first = await ReadAsync<HoldResponse>(await HoldAsync(client, showtimeId, "F7"));
 
-        api.Clock.Advance(TimeSpan.FromMinutes(9));
+        clock.Advance(TimeSpan.FromMinutes(9));
 
-        var seatMap = await ReadAsync<SeatMapResponse>(await _client.GetAsync($"/showtimes/{showtimeId}/seats"));
+        var seatMap = await ReadAsync<SeatMapResponse>(await client.GetAsync($"/showtimes/{showtimeId}/seats"));
         Assert.Equal(SeatStatus.Available, seatMap.Seats.Single(s => s.Seat == "F7").Status);
-        Assert.Equal(HttpStatusCode.Gone, (await _client.PostAsync($"/holds/{first.HoldId}/confirm", null)).StatusCode);
+        var showtimes = await ReadAsync<List<ShowtimeResponse>>(await client.GetAsync("/showtimes"));
+        Assert.Equal(36, showtimes.Single(s => s.Id == showtimeId).AvailableSeats);
+        Assert.Equal(HttpStatusCode.Gone, (await client.PostAsync($"/holds/{first.HoldId}/confirm", null)).StatusCode);
 
-        var second = await HoldAsync(_client, showtimeId, "F7");
+        var second = await HoldAsync(client, showtimeId, "F7");
         Assert.Equal(HttpStatusCode.Created, second.StatusCode);
 
         // The seat now belongs to the second hold, so the first one is simply gone.
-        Assert.Equal(HttpStatusCode.NotFound, (await _client.PostAsync($"/holds/{first.HoldId}/confirm", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsync($"/holds/{first.HoldId}/confirm", null)).StatusCode);
     }
 
     [Theory]

@@ -9,10 +9,6 @@ public class Showtime
     public DateTimeOffset StartsAt { get; set; }
     public List<ShowtimeSeat> Seats { get; set; } = [];
 
-    /// <summary>
-    /// Creates a showtime with one ShowtimeSeat row per seat in the auditorium.
-    /// The auditorium's seats must be loaded.
-    /// </summary>
     public static Showtime Schedule(Auditorium auditorium, string movieTitle, DateTimeOffset startsAt) => new()
     {
         Auditorium = auditorium,

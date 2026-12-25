@@ -1,6 +1,5 @@
 namespace Seatlock.Api.Data;
 
-/// <summary>A physical seat in an auditorium. It doesn't know anything about showtimes.</summary>
 public class Seat
 {
     public int Id { get; set; }

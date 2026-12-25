@@ -14,8 +14,7 @@ using static Seatlock.Api.Tests.Infrastructure.SeatlockApiFixture;
 
 namespace Seatlock.Api.Tests;
 
-// The failures here are real SqlExceptions from the test SQL Server, so the retry sees exactly
-// what it would see in production: a timeout (-2, transient) or a division by zero (8134, not).
+// SqlException has no public constructor, so these tests make SQL Server throw real ones.
 [Collection(DatabaseCollection.Name)]
 public class RetryTests(SeatlockApiFixture api)
 {
@@ -60,10 +59,7 @@ public class RetryTests(SeatlockApiFixture api)
         Assert.Equal(1, alwaysFail.Attempts);
     }
 
-    // The known gap: the commit went through, but the answer got lost on the way back.
-    // The retry then sees its own change as someone else's and the client gets a 409,
-    // while the seats sit in a hold nobody knows the id of until it expires.
-    // Two seats, because EF only opens a transaction when there's more than one statement.
+    // Known gap, see the README. Two seats, because EF only opens a transaction for more than one statement.
     [Fact]
     public async Task Hold_that_committed_before_the_connection_dropped_comes_back_as_409()
     {
@@ -88,13 +84,10 @@ public class RetryTests(SeatlockApiFixture api)
         var first = await client.PostAsync($"/holds/{hold.HoldId}/confirm", null);
         var second = await client.PostAsync($"/holds/{hold.HoldId}/confirm", null);
 
-        // Same story as the hold, but confirm already handles "it's sold, by me": the client's
-        // own retry gets a 200.
         Assert.Equal(HttpStatusCode.Conflict, first.StatusCode);
         Assert.Equal(HttpStatusCode.OK, second.StatusCode);
     }
 
-    // Short delays so the tests don't sit waiting; the number of retries is what we check.
     private HttpClient ClientWith(IInterceptor interceptor, int maxRetryAttempts = 3) =>
         api.WithWebHostBuilder(b => b
                 .UseSetting("SqlRetry:MaxRetryAttempts", maxRetryAttempts.ToString())
@@ -103,7 +96,6 @@ public class RetryTests(SeatlockApiFixture api)
                     services.ConfigureDbContext<SeatlockDbContext>(o => o.AddInterceptors(interceptor))))
             .CreateClient();
 
-    /// <summary>Runs SQL on a separate connection and lets its SqlException escape.</summary>
     private static async Task ThrowSqlErrorAsync(string connectionString, string sql)
     {
         await using var connection = new SqlConnection(connectionString);

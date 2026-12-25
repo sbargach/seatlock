@@ -6,6 +6,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-22
+
+### Added
+- Expired holds are cleaned up. Every hold schedules a message on a Service Bus queue, and when it arrives the seats go back to available. Before, the row kept saying "held" until someone else took the seat.
+- `docker compose` runs the Service Bus emulator, and the tests use it too.
+- Bicep for the Service Bus queue, with a scale rule that wakes the API when a hold expires. The API logs in with its managed identity, there are no keys.
+- ADR 2, on why this is a queue and why there's no outbox.
+
+### Changed
+- `ServiceBus` is a required setting now. For local development it's already filled in, but `dotnet run` needs `docker compose up -d sql servicebus`.
+- `ShowtimeSeat` guards its own state: the setters are private, and holding a taken seat or selling a seat that isn't held throws.
+- Tidied up: fewer comments, the expiry rule lives in one class, and tests that move the clock use their own.
+
 ## [0.7.0] - 2026-12-19
 
 ### Added
