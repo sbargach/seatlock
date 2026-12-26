@@ -49,4 +49,15 @@ public class ShowtimeSeatTests
         Assert.Equal(SeatStatus.Sold, _seat.Status);
         Assert.Throws<InvalidOperationException>(() => _seat.Hold(Guid.NewGuid(), Now, EightMinutes));
     }
+
+    [Fact]
+    public void Guards_work_when_the_seat_was_not_loaded()
+    {
+        var seat = new ShowtimeSeat { Seat = null! };
+
+        Assert.Throws<InvalidOperationException>(() => seat.Sell(Now));
+
+        seat.Hold(Guid.NewGuid(), Now, EightMinutes);
+        Assert.Throws<InvalidOperationException>(() => seat.Hold(Guid.NewGuid(), Now, EightMinutes));
+    }
 }

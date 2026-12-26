@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-26
+
+### Fixed
+- An expiry message without a readable hold id goes straight to the dead-letter queue. Broken JSON used to be retried 10 times first, and a message with no id was silently dropped.
+- Holding or selling a seat that isn't allowed threw a `NullReferenceException` instead of the real error when the `Seat` wasn't loaded.
+
+### Added
+- A test that the showtime list and the seat map agree on the exact moment a hold ends. One checks it in SQL and the other in memory.
+
 ## [0.8.0] - 2026-12-22
 
 ### Added

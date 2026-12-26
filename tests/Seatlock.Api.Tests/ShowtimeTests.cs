@@ -1,4 +1,5 @@
 using System.Net;
+using Microsoft.Extensions.Time.Testing;
 using Seatlock.Api.Data;
 using Seatlock.Api.Endpoints;
 using Seatlock.Api.Tests.Infrastructure;
@@ -34,6 +35,24 @@ public class ShowtimeTests(SeatlockApiFixture api)
         Assert.Equal(36, seatMap.Seats.Count);
         Assert.All(seatMap.Seats, s => Assert.Equal(SeatStatus.Available, s.Status));
         Assert.Equal("E1", seatMap.Seats[0].Seat);
+    }
+
+    [Theory]
+    [InlineData(-1, 34)]
+    [InlineData(0, 36)]
+    public async Task List_and_seat_map_agree_on_when_a_hold_ends(int ticksFromExpiry, int expectedAvailable)
+    {
+        var clock = new FakeTimeProvider(api.Now);
+        var client = api.CreateClient(clock);
+        var showtimeId = await api.CreateShowtimeAsync();
+        var hold = await ReadAsync<HoldResponse>(await HoldAsync(client, showtimeId, "F7", "F8"));
+
+        clock.SetUtcNow(hold.ExpiresAt.AddTicks(ticksFromExpiry));
+
+        var showtimes = await ReadAsync<List<ShowtimeResponse>>(await client.GetAsync("/showtimes"));
+        var seatMap = await ReadAsync<SeatMapResponse>(await client.GetAsync($"/showtimes/{showtimeId}/seats"));
+        Assert.Equal(expectedAvailable, showtimes.Single(s => s.Id == showtimeId).AvailableSeats);
+        Assert.Equal(expectedAvailable, seatMap.Seats.Count(s => s.Status == SeatStatus.Available));
     }
 
     [Fact]

@@ -32,7 +32,7 @@ A hold for several seats is one `SaveChanges`, so one transaction. If any of the
 
 Holds expire by time: a held seat with `HeldUntil` in the past just counts as available. Time comes from `TimeProvider`, so tests can fast-forward the clock.
 
-The row itself is cleaned up through Azure Service Bus. Saving a hold also schedules a message for the moment it expires, and `HoldExpiryConsumer` then sets the seats back to available. The `UPDATE` only matches seats that are still in that hold and past their time, so a message that comes twice, or after you paid, does nothing. If the message gets lost, the seat is still bookable, because the time check decides and not the queue. More on that in [docs/adr/0002-expire-holds-with-scheduled-messages.md](docs/adr/0002-expire-holds-with-scheduled-messages.md).
+The row itself is cleaned up through Azure Service Bus. Saving a hold also schedules a message for the moment it expires, and `HoldExpiryConsumer` then sets the seats back to available. The `UPDATE` only matches seats that are still in that hold and past their time, so a message that comes twice, or after you paid, does nothing. If the message gets lost, the seat is still bookable, because the time check decides and not the queue. A message without a readable hold id goes straight to the dead-letter queue, because trying it again won't help. More on that in [docs/adr/0002-expire-holds-with-scheduled-messages.md](docs/adr/0002-expire-holds-with-scheduled-messages.md).
 
 The code for this is in `Booking/HoldService.cs`. The endpoints in `Endpoints/HoldEndpoints.cs` only read the request, call the service and turn what it returns into a status code. The service returns a small result type per action (`Created`, `SeatsTaken`, `Expired` and so on) instead of throwing, because a taken seat is a normal outcome, not an error. There's no interface in front of it: there is one implementation and the tests run against a real database anyway.
 
@@ -156,7 +156,7 @@ A first deploy, roughly:
 ```bash
 az group create -n rg-seatlock -l westeurope
 az deployment group create -g rg-seatlock -f infra/main.bicep \
-  -p apiImage=ghcr.io/sbargach/seatlock-api:0.8.0 migratorImage=ghcr.io/sbargach/seatlock-migrator:0.8.0 \
+  -p apiImage=ghcr.io/sbargach/seatlock-api:0.8.1 migratorImage=ghcr.io/sbargach/seatlock-migrator:0.8.1 \
      sqlAdminLogin=<your Entra user> sqlAdminObjectId=$(az ad signed-in-user show --query id -o tsv) \
      adminIpAddress=$(curl -s https://ifconfig.me)
 

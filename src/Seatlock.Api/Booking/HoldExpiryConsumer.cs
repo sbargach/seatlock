@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Azure.Messaging.ServiceBus;
 
 namespace Seatlock.Api.Booking;
@@ -5,6 +6,8 @@ namespace Seatlock.Api.Booking;
 public sealed partial class HoldExpiryConsumer(
     ServiceBusClient client, IServiceScopeFactory scopes, ILogger<HoldExpiryConsumer> logger) : IHostedService, IAsyncDisposable
 {
+    public const string UnreadableReason = "UnreadableMessage";
+
     private readonly ServiceBusProcessor _processor = client.CreateProcessor(
         HoldExpiryQueue.Name, new ServiceBusProcessorOptions { MaxConcurrentCalls = 4 });
 
@@ -21,16 +24,36 @@ public sealed partial class HoldExpiryConsumer(
 
     private async Task HandleAsync(ProcessMessageEventArgs args)
     {
-        var message = args.Message.Body.ToObjectFromJson<HoldExpiryMessage>()!;
+        if (!TryReadHoldId(args.Message.Body, out var holdId))
+        {
+            await args.DeadLetterMessageAsync(
+                args.Message, UnreadableReason, cancellationToken: args.CancellationToken);
+            LogUnreadable(args.Message.MessageId);
+            return;
+        }
 
         await using var scope = scopes.CreateAsyncScope();
         var holds = scope.ServiceProvider.GetRequiredService<HoldService>();
-        var released = await holds.ExpireAsync(message.HoldId, args.CancellationToken);
+        var released = await holds.ExpireAsync(holdId, args.CancellationToken);
 
         if (released > 0)
         {
-            LogExpired(message.HoldId, released);
+            LogExpired(holdId, released);
         }
+    }
+
+    private static bool TryReadHoldId(BinaryData body, out Guid holdId)
+    {
+        try
+        {
+            holdId = body.ToObjectFromJson<HoldExpiryMessage>()?.HoldId ?? Guid.Empty;
+        }
+        catch (JsonException)
+        {
+            holdId = Guid.Empty;
+        }
+
+        return holdId != Guid.Empty;
     }
 
     private Task LogErrorAsync(ProcessErrorEventArgs args)
@@ -41,6 +64,9 @@ public sealed partial class HoldExpiryConsumer(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Hold {HoldId} expired, {SeatCount} seat(s) released.")]
     private partial void LogExpired(Guid holdId, int seatCount);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Message {MessageId} has no readable hold id, moved to the dead-letter queue.")]
+    private partial void LogUnreadable(string messageId);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Hold expiry queue failed during {Source}.")]
     private partial void LogProcessingFailed(Exception ex, ServiceBusErrorSource source);

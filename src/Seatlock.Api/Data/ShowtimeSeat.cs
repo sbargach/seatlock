@@ -31,7 +31,7 @@ public class ShowtimeSeat
     {
         if (StatusAt(now) != SeatStatus.Available)
         {
-            throw new InvalidOperationException($"Seat {Seat.Label} is {Status} and can't be held.");
+            throw new InvalidOperationException($"Showtime seat {Id} is {Status} and can't be held.");
         }
 
         Status = SeatStatus.Held;
@@ -43,7 +43,7 @@ public class ShowtimeSeat
     {
         if (StatusAt(now) != SeatStatus.Held)
         {
-            throw new InvalidOperationException($"Seat {Seat.Label} isn't held and can't be sold.");
+            throw new InvalidOperationException($"Showtime seat {Id} isn't held and can't be sold.");
         }
 
         // HoldId stays, so confirming the same hold again can be answered with 200.

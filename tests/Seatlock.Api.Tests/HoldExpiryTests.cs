@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using Azure.Messaging.ServiceBus;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -20,11 +21,7 @@ public class HoldExpiryTests(SeatlockApiFixture api)
     [Fact]
     public async Task Seats_are_released_by_the_queue_when_nobody_confirms()
     {
-        await using var app = api.WithWebHostBuilder(b => b
-            .UseSetting("Seatlock:HoldDuration", "00:00:02")
-            .ConfigureTestServices(services => services
-                .AddSingleton(TimeProvider.System)
-                .AddHostedService<HoldExpiryConsumer>()));
+        await using var app = AppWithConsumer();
         var client = app.CreateClient();
         var showtimeId = await api.CreateShowtimeAsync();
         var hold = await ReadAsync<HoldResponse>(await HoldAsync(client, showtimeId, "F7", "F8"));
@@ -35,6 +32,29 @@ public class HoldExpiryTests(SeatlockApiFixture api)
         var confirm = await client.PostAsync($"/holds/{hold.HoldId}/confirm", null);
         Assert.Equal(HttpStatusCode.Gone, confirm.StatusCode);
         Assert.Equal(HttpStatusCode.Created, (await HoldAsync(client, showtimeId, "F7", "F8")).StatusCode);
+    }
+
+    [Theory]
+    [InlineData("not json")]
+    [InlineData("null")]
+    [InlineData("{}")]
+    public async Task Unreadable_messages_go_straight_to_the_dead_letter_queue(string body)
+    {
+        await using var app = AppWithConsumer();
+        var serviceBus = app.Services.GetRequiredService<ServiceBusClient>();
+        await using var deadLetters = serviceBus.CreateReceiver(HoldExpiryQueue.Name, new ServiceBusReceiverOptions
+        {
+            SubQueue = SubQueue.DeadLetter,
+            ReceiveMode = ServiceBusReceiveMode.ReceiveAndDelete,
+        });
+        var message = new ServiceBusMessage(body) { MessageId = Guid.NewGuid().ToString() };
+
+        await app.Services.GetRequiredService<ServiceBusSender>().SendMessageAsync(message);
+
+        var deadLetter = await deadLetters.ReceiveMessageAsync(TimeSpan.FromSeconds(30));
+        Assert.NotNull(deadLetter);
+        Assert.Equal(message.MessageId, deadLetter.MessageId);
+        Assert.Equal(HoldExpiryConsumer.UnreadableReason, deadLetter.DeadLetterReason);
     }
 
     [Fact]
@@ -90,6 +110,13 @@ public class HoldExpiryTests(SeatlockApiFixture api)
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         Assert.InRange(stopwatch.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(10));
     }
+
+    private WebApplicationFactory<Program> AppWithConsumer() =>
+        api.WithWebHostBuilder(b => b
+            .UseSetting("Seatlock:HoldDuration", "00:00:02")
+            .ConfigureTestServices(services => services
+                .AddSingleton(TimeProvider.System)
+                .AddHostedService<HoldExpiryConsumer>()));
 
     private WebApplicationFactory<Program> AppWithClock(TimeProvider clock) =>
         api.WithWebHostBuilder(b => b.ConfigureTestServices(services => services.AddSingleton(clock)));
